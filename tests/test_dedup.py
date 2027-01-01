@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from job_radar import db
@@ -176,6 +178,9 @@ def test_short_descriptions_skip_simhash(tmp_path):
 
 def test_backfill_dedup_marks_later_copy(tmp_path):
     conn = db.connect(tmp_path / "t.db")
+    # Fechas relativas a hoy: con fechas fijas el test vence al pasar `window_days`.
+    later = datetime.now(UTC) - timedelta(days=1)
+    earlier = later - timedelta(hours=13)
     # Simula avisos de antes de la dedup: insertados sin dd (sin dedup_key ni simhash).
     db.upsert_job(
         conn,
@@ -183,14 +188,18 @@ def test_backfill_dedup_marks_later_copy(tmp_path):
         PrefilterResult(excluded=False),
     )
     conn.execute(
-        "UPDATE jobs SET dedup_key = NULL, simhash = NULL, first_seen = '2026-10-14T22:00:00+00:00'"
+        "UPDATE jobs SET dedup_key = NULL, simhash = NULL, first_seen = ?",
+        (earlier.isoformat(timespec="seconds"),),
     )
     db.upsert_job(
         conn,
         _job("linkedin", "2", company="UBP - Union Bancaire Privée"),
         PrefilterResult(excluded=False),
     )
-    conn.execute("UPDATE jobs SET first_seen = '2026-10-15T11:00:00+00:00' WHERE id = 'linkedin:2'")
+    conn.execute(
+        "UPDATE jobs SET first_seen = ? WHERE id = 'linkedin:2'",
+        (later.isoformat(timespec="seconds"),),
+    )
     out = db.backfill_dedup(conn, DD)
     assert out["filled"] >= 1
     assert [d["id"] for d in out["duplicates"]] == ["linkedin:2"]
